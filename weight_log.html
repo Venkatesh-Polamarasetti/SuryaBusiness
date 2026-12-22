@@ -79,7 +79,11 @@
     font-size:0.65rem; letter-spacing:0.1em; text-transform:uppercase;
   }
   td { font-family:'JetBrains Mono',monospace; font-size:0.78rem; }
-  th:first-child, td:first-child { text-align:left; width:25%; }
+  th:first-child, td:first-child { text-align:left; width:18%; }
+  th:last-child, td:last-child { width:84px; padding-left:4px; padding-right:8px; }
+  td button { min-height:36px; width:100%; padding:4px 8px; font-size:0.72rem; }
+  tr.editing { background:rgba(0,212,170,0.12); }
+  #editTitle { flex:1 1 100%; color:var(--accent); font-size:0.85rem; }
   tbody tr:hover { background:rgba(0,212,170,0.04); }
   td.empty { text-align:center; color:var(--muted); }
   tfoot td { position:sticky; bottom:0; background:var(--card2); color:var(--accent); font-weight:700; }
@@ -90,6 +94,12 @@
   .stat-value.gold { color:var(--gold); }
   .stat-value.green { color:var(--profit); }
   .stat-card small { display:block; font-size:0.75rem; color:var(--muted); margin-top:4px; }
+  .home-link {
+    margin-left:auto; white-space:nowrap; text-decoration:none; color:var(--accent);
+    font-size:0.75rem; font-weight:700; padding:10px 14px; border:1px solid var(--border); border-radius:8px;
+    background:var(--card);
+  }
+  .home-link:hover, .home-link:focus-visible { border-color:var(--accent); }
   [hidden] { display:none !important; }
   @media (max-width:480px) {
     header { padding:12px; }
@@ -99,19 +109,13 @@
     th, td { padding:9px 8px; }
     .stat-value { font-size:1.1rem; }
   }
-  header a{
-		color: #00d2ac;
-		font-size: 12px;
-		width: 100px;
-		margin-left: auto;  
-	}
 </style>
 </head>
 <body>
 <header>
   <span class="logo-icon-img"></span>
   <div><h1>SuryaAqua</h1><small>Tray Weight Log</small></div>
-  <a href="index.html">Back to Home</a>
+  <a class="home-link" href="index.html">← Back to Home</a>
 </header>
 <main>
 
@@ -121,7 +125,7 @@
   </nav>
 
   <p id="status" role="status" aria-live="polite">Loading…</p>
-  <div class="fields" style="display: none">
+  <div class="fields">
     <button id="connectBtn" type="button" class="secondary">Select Excel file</button>
     <button id="downloadBtn" type="button" class="secondary" hidden>Download updated Excel</button>
   </div>
@@ -131,15 +135,16 @@
   <section>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>#</th><th>Trays</th><th>Weight (KG)</th></tr></thead>
-        <tbody id="rows"><tr><td class="empty" colspan="3">No records yet</td></tr></tbody>
-        <tfoot><tr><td>Total</td><td id="totalTrays">0</td><td id="totalWeight">0.000</td></tr></tfoot>
+        <thead><tr><th>#</th><th>Trays</th><th>Weight (KG)</th><th aria-label="Actions"></th></tr></thead>
+        <tbody id="rows"><tr><td class="empty" colspan="4">No records yet</td></tr></tbody>
+        <tfoot><tr><td>Total</td><td id="totalTrays">0</td><td id="totalWeight">0.000</td><td></td></tr></tfoot>
       </table>
     </div>
   </section>
 
   <section>
     <form id="form" class="fields" autocomplete="off">
+        <strong id="editTitle" hidden></strong>
       <label>Trays
         <select id="trays">
           <option value="1">1</option>
@@ -150,6 +155,7 @@
         <input id="weight" type="text" inputmode="decimal" placeholder="0.000">
       </label>
       <button id="saveBtn" type="submit" disabled>Save</button>
+      <button id="cancelBtn" type="button" class="secondary" hidden>Cancel</button>
     </form>
   </section>
   </div>
@@ -173,7 +179,7 @@
 <script>
 // ===== Settings =====
 const EXCEL_FILE_PATH = "weight_log.xlsx";   // path relative to this HTML file
-const SHEET_NAME = "weights";           // tab name
+const SHEET_NAME = "Sheet1";           // tab name
 const DEFAULT_TRAY_WEIGHT = 2.8;       // KG per tray
 const DEFAULT_TRAYS = "2";
 
@@ -188,6 +194,7 @@ let current = [];
 let busy = false;
 let loaded = false;
 let unsaved = false;
+let editingSeq = null;   // # of the record being edited, or null when adding
 
 function setStatus(msg, type = "") {
   $("status").textContent = msg;
@@ -307,7 +314,7 @@ function parseSheet(wb) {
     if ([seq, trays, weight].every(v => v === null || v === undefined || v === "")) return;
     lastRow = n;   // never overwrite anything, including a totals row
     if (Number.isFinite(Number(seq)) && Number(seq) > 0 && weight !== null && weight !== "") {
-      records.push({ seq: Number(seq), trays: Number(trays), weight: Number(weight) });
+      records.push({ row: n, seq: Number(seq), trays: Number(trays), weight: Number(weight) });
     }
   });
   return { ws, isNew: false, headerRow, cols, records, lastRow };
@@ -318,16 +325,24 @@ function render(records) {
   const body = $("rows");
   body.replaceChildren();
   if (!records.length) {
-    body.innerHTML = '<tr><td class="empty" colspan="3">No records yet</td></tr>';
+    body.innerHTML = '<tr><td class="empty" colspan="4">No records yet</td></tr>';
   }
   for (const r of records) {
     const tr = body.insertRow();
     for (const v of [r.seq, r.trays, r.weight.toFixed(3)]) tr.insertCell().textContent = v;
+    tr.classList.toggle("editing", r.seq === editingSeq);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "secondary";
+    btn.textContent = "Edit";
+    btn.setAttribute("aria-label", `Edit record ${r.seq}`);
+    btn.addEventListener("click", () => startEdit(r));
+    tr.insertCell().append(btn);
   }
   $("totalTrays").textContent = records.reduce((s, r) => s + (r.trays || 0), 0);
-  $("totalWeight").textContent = records.reduce((s, r) => s + (r.weight || 0), 0).toFixed(3);
+  $("totalWeight").textContent = (records.reduce((s, r) => s + (r.weight || 0), 0).toFixed(3)) + " KG";
   const wrap = document.querySelector(".table-wrap");
-  wrap.scrollTop = wrap.scrollHeight;
+  if (editingSeq === null) wrap.scrollTop = wrap.scrollHeight;
   current = records;
   renderTotals();
 }
@@ -423,6 +438,32 @@ $("fileInput").addEventListener("change", async e => {
   await load();
 });
 
+// ---------- Edit ----------
+function setEditing(seq) {
+  editingSeq = seq;
+  $("editTitle").hidden = $("cancelBtn").hidden = seq === null;
+  $("editTitle").textContent = seq === null ? "" : `Editing record #${seq}`;
+  $("saveBtn").textContent = seq === null ? "Save" : "Update";
+  [...$("rows").rows].forEach((tr, i) => tr.classList.toggle("editing", current[i]?.seq === seq));
+}
+
+function resetForm() {
+  setEditing(null);
+  $("trays").value = DEFAULT_TRAYS;
+  $("weight").value = "";
+}
+
+function startEdit(record) {
+  if (busy) return;
+  setEditing(record.seq);
+  $("trays").value = record.trays;
+  $("weight").value = record.weight.toFixed(3);
+  $("form").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  $("weight").focus({ preventScroll: true });
+}
+
+$("cancelBtn").addEventListener("click", () => { if (!busy) resetForm(); });
+
 // ---------- Save ----------
 $("form").addEventListener("submit", async e => {
   e.preventDefault();
@@ -430,6 +471,10 @@ $("form").addEventListener("submit", async e => {
 
   const trays = Number($("trays").value);
   const weight = Number(Number($("weight").value).toFixed(3));
+  if (trays !== 1 && trays !== 2) {
+    setStatus("Select 1 or 2 trays.", "error");
+    return;
+  }
   if (!(weight > 0)) {
     setStatus("Enter a weight greater than 0.", "error");
     $("weight").focus();
@@ -454,18 +499,32 @@ $("form").addEventListener("submit", async e => {
       });
     }
 
-    const seq = records.reduce((max, r) => Math.max(max, r.seq), 0) + 1;
-    const row = ws.getRow(lastRow + 1);
-    if (lastRow > headerRow) {   // copy formatting from the row above
-      for (const c of Object.values(cols)) {
-        row.getCell(c).style = { ...ws.getRow(lastRow).getCell(c).style };
+    let seq = editingSeq;
+    if (seq === null) {   // new record
+      seq = records.reduce((max, r) => Math.max(max, r.seq), 0) + 1;
+      const row = ws.getRow(lastRow + 1);
+      if (lastRow > headerRow) {   // copy formatting from the row above
+        for (const c of Object.values(cols)) {
+          row.getCell(c).style = { ...ws.getRow(lastRow).getCell(c).style };
+        }
       }
+      row.getCell(cols.seq).value = seq;
+      row.getCell(cols.trays).value = trays;
+      row.getCell(cols.weight).value = weight;
+      row.getCell(cols.weight).numFmt = "0.000";
+      records.push({ seq, trays, weight });
+    } else {              // update the existing row
+      const matches = records.filter(r => r.seq === seq);
+      if (matches.length !== 1) {
+        throw new Error(matches.length
+          ? `More than one row has # ${seq}. Fix the numbering in Excel.`
+          : `Record #${seq} is no longer in the sheet. Click Cancel.`);
+      }
+      const row = ws.getRow(matches[0].row);
+      row.getCell(cols.trays).value = trays;
+      row.getCell(cols.weight).value = weight;
+      Object.assign(matches[0], { trays, weight });
     }
-    row.getCell(cols.seq).value = seq;
-    row.getCell(cols.trays).value = trays;
-    row.getCell(cols.weight).value = weight;
-    row.getCell(cols.weight).numFmt = "0.000";
-    row.commit();
 
     const output = await wb.xlsx.writeBuffer();
     if (canWriteBack) {
@@ -478,13 +537,13 @@ $("form").addEventListener("submit", async e => {
       $("downloadBtn").hidden = false;
     }
 
-    render([...records, { seq, trays, weight }]);
+    const verb = editingSeq === null ? "added" : "updated";
+    resetForm();
+    render(records);
     setStatus(canWriteBack
-      ? `Record #${seq} saved to ${fileName}`
-      : `Record #${seq} added. Click "Download updated Excel" to keep it.`, "ok");
-    $("trays").value = DEFAULT_TRAYS;
-    $("weight").value = "";
-    $("weight").focus();
+      ? `Record #${seq} ${verb} and saved to ${fileName}`
+      : `Record #${seq} ${verb}. Click "Download updated Excel" to keep it.`, "ok");
+    if (verb === "added") $("weight").focus();
   } catch (err) {
     if (err.name === "AbortError") { setStatus("Not saved: no file was selected."); return; }
     setStatus(`Not saved: ${err.message} (If the file is open in Excel, close it and try again.)`, "error");

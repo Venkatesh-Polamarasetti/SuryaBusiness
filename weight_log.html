@@ -100,6 +100,10 @@
     background:var(--card);
   }
   .home-link:hover, .home-link:focus-visible { border-color:var(--accent); }
+  .sheet-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; }
+  .sheet-head .stat-label { margin:0; }
+  .sheet-head label.stat-label { flex:0 0 auto; }
+  #sheetList { width:100%; }
   [hidden] { display:none !important; }
   @media (max-width:480px) {
     header { padding:12px; }
@@ -132,6 +136,14 @@
   <input id="fileInput" type="file" accept=".xlsx" hidden>
 
   <div id="logPanel" class="panel" role="tabpanel">
+  <section>
+    <div class="sheet-head">
+	  <select id="sheetList" disabled></select>
+      <button id="newTabBtn" type="button" disabled>New</button>
+    </div>
+    
+  </section>
+
   <section>
     <div class="table-wrap">
       <table>
@@ -179,7 +191,6 @@
 <script>
 // ===== Settings =====
 const EXCEL_FILE_PATH = "weight_log.xlsx";   // path relative to this HTML file
-const SHEET_NAME = "weights";           // tab name
 const DEFAULT_TRAY_WEIGHT = 2.8;       // KG per tray
 const DEFAULT_TRAYS = "2";
 
@@ -194,6 +205,9 @@ let current = [];
 let busy = false;
 let loaded = false;
 let unsaved = false;
+let activeSheet = "";     // tab currently shown in the grid
+let chosenSheet = "";     // tab you picked; kept if the page reloads in this browser tab
+try { chosenSheet = sessionStorage.getItem("chosenSheet") || ""; } catch {}
 let editingSeq = null;   // # of the record being edited, or null when adding
 
 function setStatus(msg, type = "") {
@@ -204,7 +218,9 @@ function setStatus(msg, type = "") {
 function setBusy(value) {
   busy = value;
   $("connectBtn").disabled = value;
+  $("sheetList").disabled = value || !$("sheetList").options.length;
   $("saveBtn").disabled = value || !loaded || (canWriteBack && !fileHandle);
+  $("newTabBtn").disabled = value || !$("sheetList").options.length || (canWriteBack && !fileHandle);
   $("connectBtn").textContent = !canWriteBack ? "Select Excel file"
     : fileHandle ? "Change Excel file" : `Connect ${fileName}`;
 }
@@ -281,7 +297,7 @@ async function readWorkbook() {
 
 // Finds the tab, the header row and the three columns, then reads the records
 function parseSheet(wb) {
-  const tab = SHEET_NAME;
+  const tab = activeSheet;
   const ws = wb.getWorksheet(tab);
   if (!ws) {
     throw new Error(`Tab "${tab}" not found. Tabs in this file: ${wb.worksheets.map(s => s.name).join(", ")}`);
@@ -378,18 +394,114 @@ function showTab(name) {
 $("logTab").addEventListener("click", () => showTab("log"));
 $("totalTab").addEventListener("click", () => showTab("total"));
 
+async function writeWorkbook(wb) {
+  const output = await wb.xlsx.writeBuffer();
+  if (canWriteBack) {
+    const writable = await fileHandle.createWritable();
+    await writable.write(output);
+    await writable.close();
+  } else {
+    fileData = output;
+    unsaved = true;
+    $("downloadBtn").hidden = false;
+  }
+}
+
+// ---------- Excel tabs ----------
+function setActiveSheet(name) {
+  activeSheet = chosenSheet = name;
+  try { sessionStorage.setItem("chosenSheet", name); } catch {}
+}
+
+// Newest date suffix (_ddmmyyyy) first; tabs without a date follow, last tab first
+function newestFirst(names) {
+  const dateOf = name => {
+    const m = name.match(/_(\d{2})(\d{2})(\d{4})$/);
+    return m ? Number(m[3] + m[2] + m[1]) : 0;
+  };
+  return [...names].reverse().sort((a, b) => dateOf(b) - dateOf(a));
+}
+
+function renderSheets(names) {
+  $("sheetList").replaceChildren(...names.map(name => new Option(name, name)));
+  $("sheetList").value = activeSheet;
+}
+
+$("sheetList").addEventListener("change", async e => {
+  if (busy) return;
+  resetForm();
+  setActiveSheet(e.target.value);
+  await load();
+});
+
+function dateSuffix(date = new Date()) {
+  const two = n => String(n).padStart(2, "0");
+  return "_" + two(date.getDate()) + two(date.getMonth() + 1) + date.getFullYear();
+}
+
+$("newTabBtn").addEventListener("click", async () => {
+  if (busy) return;
+  setBusy(true);
+  let created = false;
+  try {
+    if (canWriteBack) await allowWrite();   // before the prompt, while the click is fresh
+    const suffix = dateSuffix();
+    const input = prompt(`Name for the new tab (${suffix} is added automatically):`);
+    if (input === null) return;
+    const base = input.trim();
+    const maxLength = 31 - suffix.length;   // Excel allows 31 characters
+    if (!base || base.length > maxLength || /[\\/?*:\[\]]/.test(base) || base.startsWith("'")) {
+      throw new Error(`Use 1 to ${maxLength} characters, without \\ / ? * : [ ] and not starting with an apostrophe.`);
+    }
+    const name = base + suffix;
+
+    const wb = await readWorkbook();
+    if (wb.worksheets.some(ws => ws.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`Tab "${name}" already exists.`);
+    }
+    const ws = wb.addWorksheet(name);
+    ws.addRow(["#", "Trays", "Weight"]).font = { bold: true };
+    [8, 10, 14].forEach((width, i) => { ws.getColumn(i + 1).width = width; });
+    await writeWorkbook(wb);
+
+    resetForm();
+    setActiveSheet(name);
+    created = true;
+  } catch (err) {
+    if (err.name !== "AbortError") setStatus(`Tab not created: ${err.message}`, "error");
+  } finally {
+    setBusy(false);
+  }
+  if (created) {
+    await load();
+    setStatus(canWriteBack
+      ? `Tab "${activeSheet}" created`
+      : `Tab "${activeSheet}" created. Click "Download updated Excel" to keep it.`, "ok");
+  }
+});
+
 // ---------- Load ----------
 async function load() {
   if (busy) return;
   setBusy(true);
   loaded = false;
   try {
-    const { records } = parseSheet(await readWorkbook());
+    const wb = await readWorkbook();
+    const names = wb.worksheets.map(ws => ws.name);
+    const sorted = newestFirst(names);
+    // Default: the newest tab that can hold records
+    const isLogTab = name => {
+      activeSheet = name;
+      try { parseSheet(wb); return true; } catch { return false; }
+    };
+    activeSheet = names.includes(chosenSheet) ? chosenSheet : sorted.find(isLogTab) || sorted[0];
+    renderSheets(sorted);
+    const { records } = parseSheet(wb);
     render(records);
     loaded = true;
     setStatus(canWriteBack && !fileHandle
-      ? `${records.length} record(s) loaded. Click "Connect ${fileName}" once to enable Save and Update.`
-      : `${records.length} record(s) loaded`, "ok");
+      ? `${activeSheet}: ${records.length} record(s) loaded. Click "Connect ${fileName}" once to enable Save and Update.`
+      : `${activeSheet}: ${records.length} record(s) loaded`, "ok");
   } catch (err) {
     render([]);
     setStatus(err.message, "error");
@@ -530,22 +642,13 @@ $("form").addEventListener("submit", async e => {
       Object.assign(matches[0], { trays, weight });
     }
 
-    const output = await wb.xlsx.writeBuffer();
-    if (canWriteBack) {
-      const writable = await fileHandle.createWritable();
-      await writable.write(output);
-      await writable.close();
-    } else {
-      fileData = output;
-      unsaved = true;
-      $("downloadBtn").hidden = false;
-    }
+    await writeWorkbook(wb);
 
     const verb = editingSeq === null ? "added" : "updated";
     resetForm();
     render(records);
     setStatus(canWriteBack
-      ? `Record #${seq} ${verb} and saved to ${fileName}`
+      ? `Record #${seq} ${verb} and saved to ${activeSheet}`
       : `Record #${seq} ${verb}. Click "Download updated Excel" to keep it.`, "ok");
     if (verb === "added") $("weight").focus();
   } catch (err) {

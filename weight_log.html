@@ -204,7 +204,9 @@ function setStatus(msg, type = "") {
 function setBusy(value) {
   busy = value;
   $("connectBtn").disabled = value;
-  $("saveBtn").disabled = value || !loaded;
+  $("saveBtn").disabled = value || !loaded || (canWriteBack && !fileHandle);
+  $("connectBtn").textContent = !canWriteBack ? "Select Excel file"
+    : fileHandle ? "Change Excel file" : `Connect ${fileName}`;
 }
 
 // ---------- Remember the selected file between visits ----------
@@ -258,8 +260,8 @@ async function readBytes() {
   if (fileData) return fileData;
   if (location.protocol === "file:") {
     throw new Error(fileHandle
-      ? `Click "Select Excel file" to allow access to ${fileHandle.name} again.`
-      : `Click "Select Excel file" and choose ${fileName}.`);
+      ? `Click "Change Excel file" to allow access to ${fileHandle.name} again.`
+      : `Click "Connect ${fileName}" and choose the file.`);
   }
   let res;
   try {
@@ -385,7 +387,9 @@ async function load() {
     const { records } = parseSheet(await readWorkbook());
     render(records);
     loaded = true;
-    setStatus(`${records.length} record(s) loaded`, "ok");
+    setStatus(canWriteBack && !fileHandle
+      ? `${records.length} record(s) loaded. Click "Connect ${fileName}" once to enable Save and Update.`
+      : `${records.length} record(s) loaded`, "ok");
   } catch (err) {
     render([]);
     setStatus(err.message, "error");
@@ -408,7 +412,7 @@ async function pickFile() {
 }
 
 async function allowWrite() {
-  if (!fileHandle) await pickFile();
+  if (!fileHandle) throw new Error(`Connect ${fileName} first.`);
   if (!await hasAccess() && await fileHandle.requestPermission({ mode: "readwrite" }) !== "granted") {
     throw new Error("Write permission was not granted.");
   }
@@ -484,7 +488,7 @@ $("form").addEventListener("submit", async e => {
   setBusy(true);
   setStatus("Saving…");
   try {
-    // First save asks you to select the file; do it while the click is still fresh
+    // Confirm write access while the click is still fresh (never opens a file picker)
     if (canWriteBack) await allowWrite();
 
     // Re-read so edits made directly in Excel are kept

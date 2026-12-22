@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tray Weight Log</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #f3f5f8; color: #1d2733; }
+  main { max-width: 760px; margin: 0 auto; display: grid; gap: 16px; }
+  h1 { font-size: 1.4rem; margin: 0; }
+  section { background: #fff; border: 1px solid #dde3ea; border-radius: 10px; padding: 16px; }
+  .fields { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; font-weight: 600; flex: 1 1 160px; }
+  input, select, button { font: inherit; font-size: 16px; min-height: 42px; padding: 8px 12px; border-radius: 6px; border: 1px solid #b9c3cf; background: #fff; color: inherit; }
+  button { cursor: pointer; background: #1f6feb; border-color: #1f6feb; color: #fff; font-weight: 600; }
+  button.secondary { background: #fff; color: #1f6feb; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .table-wrap { max-height: 50vh; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th, td { padding: 10px 8px; border-bottom: 1px solid #e6ebf1; text-align: right; }
+  th { position: sticky; top: 0; background: #eef2f7; }
+  th:first-child, td:first-child { text-align: left; width: 25%; }
+  td.empty { text-align: center; color: #6b7785; }
+  tfoot td { font-weight: 700; position: sticky; bottom: 0; background: #fafbfc; }
+  #status { min-height: 1.3em; margin: 0; font-size: .9rem; overflow-wrap: anywhere; }
+  #status.error { color: #b42318; }
+  #status.ok { color: #067647; }
+  [hidden] { display: none !important; }
+  nav { display: flex; gap: 8px; }
+  nav button { flex: 1; background: #fff; color: #1f6feb; }
+  nav button[aria-selected="true"] { background: #1f6feb; color: #fff; }
+  .panel { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+  dl { display: grid; grid-template-columns: 1fr auto; gap: 14px 12px; margin: 16px 0 0; align-items: baseline; }
+  dd { margin: 0; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+  dl .final { border-top: 2px solid #dde3ea; padding-top: 14px; font-size: 1.25rem; font-weight: 700; }
+  dl small { display: block; color: #6b7785; font-weight: 400; }
+  @media (max-width: 480px) {
+    body { padding: 8px; }
+    section { padding: 12px; }
+    label, button { flex: 1 1 100%; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Tray Weight Log</h1>
+
+  <nav role="tablist">
+    <button type="button" role="tab" id="logTab" aria-selected="true">LOG</button>
+    <button type="button" role="tab" id="totalTab" aria-selected="false">TOTAL</button>
+  </nav>
+
+  <p id="status" role="status" aria-live="polite">Loading…</p>
+  <div class="fields">
+    <button id="connectBtn" type="button" class="secondary">Select Excel file</button>
+    <button id="downloadBtn" type="button" class="secondary" hidden>Download updated Excel</button>
+  </div>
+  <input id="fileInput" type="file" accept=".xlsx" hidden>
+
+  <div id="logPanel" class="panel" role="tabpanel">
+  <section>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>#</th><th>Trays</th><th>Weight (KG)</th></tr></thead>
+        <tbody id="rows"><tr><td class="empty" colspan="3">No records yet</td></tr></tbody>
+        <tfoot><tr><td>Total</td><td id="totalTrays">0</td><td id="totalWeight">0.000</td></tr></tfoot>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <form id="form" class="fields" autocomplete="off">
+      <label>Trays
+        <select id="trays">
+          <option value="1">1</option>
+          <option value="2" selected>2</option>
+        </select>
+      </label>
+      <label>Weight
+        <input id="weight" type="text" inputmode="decimal" placeholder="0.000">
+      </label>
+      <button id="saveBtn" type="submit" disabled>Save</button>
+    </form>
+  </section>
+  </div>
+
+  <div id="totalPanel" class="panel" role="tabpanel" hidden>
+    <section>
+      <div class="fields">
+        <label>Weight per tray (KG)
+          <input id="trayWeight" type="text" inputmode="decimal" value="2.8">
+        </label>
+      </div>
+      <dl>
+        <dt>Total weight</dt><dd id="sumWeight">0.000 KG</dd>
+        <dt>Total tray weight <small id="trayCalc"></small></dt><dd id="sumTray">0.000 KG</dd>
+        <dt class="final">Final total weight</dt><dd class="final" id="sumFinal">0.000 KG</dd>
+      </dl>
+    </section>
+  </div>
+</main>
+
+<script>
+// ===== Settings =====
+const EXCEL_FILE_PATH = "weight_log.xlsx";   // path relative to this HTML file
+const SHEET_NAME = "weights";           // tab name
+const DEFAULT_TRAY_WEIGHT = 2.8;       // KG per tray
+const DEFAULT_TRAYS = "2";
+
+const $ = id => document.getElementById(id);
+const canWriteBack = "showOpenFilePicker" in window;   // Chrome / Edge on desktop
+const fileName = EXCEL_FILE_PATH.split("/").pop();
+const HANDLE_KEY = "excel:" + location.pathname;
+
+let fileHandle = null;   // write access to the real file
+let fileData = null;     // workbook bytes (manual pick / browsers without write access)
+let current = [];
+let busy = false;
+let loaded = false;
+let unsaved = false;
+
+function setStatus(msg, type = "") {
+  $("status").textContent = msg;
+  $("status").className = type;
+}
+
+function setBusy(value) {
+  busy = value;
+  $("connectBtn").disabled = value;
+  $("saveBtn").disabled = value || !loaded;
+}
+
+// ---------- Remember the selected file between visits ----------
+function idb(mode, action) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("trayLog", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("handles");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      try {
+        const tx = open.result.transaction("handles", mode);
+        const req = action(tx.objectStore("handles"));
+        tx.oncomplete = () => { open.result.close(); resolve(req.result); };
+        tx.onerror = () => reject(tx.error);
+      } catch (err) {
+        reject(err);
+      }
+    };
+  });
+}
+
+// Plain value of a cell (handles formulas and rich text)
+function cellValue(cell) {
+  const v = cell.value;
+  if (v && typeof v === "object") {
+    if ("result" in v) return v.result;
+    if (v.richText) return v.richText.map(t => t.text).join("");
+  }
+  return v;
+}
+
+// ---------- Weight mask: digits, one dot, max 3 decimals ----------
+function maskWeight(text) {
+  const clean = text.replace(/,/g, ".").replace(/[^\d.]/g, "");
+  const [whole, ...rest] = clean.split(".");
+  const intPart = whole.slice(0, 7);
+  return rest.length ? (intPart || "0") + "." + rest.join("").slice(0, 3) : intPart;
+}
+
+$("weight").addEventListener("input", e => { e.target.value = maskWeight(e.target.value); });
+$("weight").addEventListener("blur", e => {
+  if (e.target.value) e.target.value = Number(e.target.value).toFixed(3);
+});
+
+// ---------- Workbook ----------
+const hasAccess = async () =>
+  !!fileHandle && await fileHandle.queryPermission({ mode: "readwrite" }) === "granted";
+
+async function readBytes() {
+  if (await hasAccess()) return (await fileHandle.getFile()).arrayBuffer();
+  if (fileData) return fileData;
+  if (location.protocol === "file:") {
+    throw new Error(fileHandle
+      ? `Click "Select Excel file" to allow access to ${fileHandle.name} again.`
+      : `Click "Select Excel file" and choose ${fileName}.`);
+  }
+  let res;
+  try {
+    res = await fetch(EXCEL_FILE_PATH, { cache: "no-store" });
+  } catch {
+    throw new Error(`Cannot read ${EXCEL_FILE_PATH} automatically. Click "Select Excel file".`);
+  }
+  if (!res.ok) throw new Error(`Cannot read ${EXCEL_FILE_PATH} (HTTP ${res.status}).`);
+  return res.arrayBuffer();
+}
+
+async function readWorkbook() {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(await readBytes());
+  return wb;
+}
+
+// Finds the tab, the header row and the three columns, then reads the records
+function parseSheet(wb) {
+  const tab = SHEET_NAME;
+  const ws = wb.getWorksheet(tab);
+  if (!ws) {
+    throw new Error(`Tab "${tab}" not found. Tabs in this file: ${wb.worksheets.map(s => s.name).join(", ")}`);
+  }
+
+  let headerRow = 0, cols = null, hasContent = false;
+  ws.eachRow((row, n) => {
+    row.eachCell(() => { hasContent = true; });
+    if (headerRow || n > 20) return;
+    const found = {};
+    row.eachCell((cell, c) => {
+      const h = String(cellValue(cell) ?? "").trim().toLowerCase();
+      if (/^(#|s\.?\s?no\.?|seq(uence)?( ?(no\.?|number|#))?)$/.test(h)) found.seq = c;
+      else if (/^(no\.? of )?trays?$/.test(h)) found.trays = c;
+      else if (/^weight\b/.test(h)) found.weight = c;
+    });
+    if (found.seq && found.trays && found.weight) { headerRow = n; cols = found; }
+  });
+
+  if (!headerRow) {
+    if (hasContent) {
+      throw new Error(`Tab "${tab}" needs a header row with the columns: #, Trays, Weight`);
+    }
+    return { ws, isNew: true, headerRow: 1, cols: { seq: 1, trays: 2, weight: 3 }, records: [], lastRow: 1 };
+  }
+
+  const records = [];
+  let lastRow = headerRow;
+  ws.eachRow((row, n) => {
+    if (n <= headerRow) return;
+    const [seq, trays, weight] = [cols.seq, cols.trays, cols.weight].map(c => cellValue(row.getCell(c)));
+    if ([seq, trays, weight].every(v => v === null || v === undefined || v === "")) return;
+    lastRow = n;   // never overwrite anything, including a totals row
+    if (Number.isFinite(Number(seq)) && Number(seq) > 0 && weight !== null && weight !== "") {
+      records.push({ seq: Number(seq), trays: Number(trays), weight: Number(weight) });
+    }
+  });
+  return { ws, isNew: false, headerRow, cols, records, lastRow };
+}
+
+// ---------- Grid ----------
+function render(records) {
+  const body = $("rows");
+  body.replaceChildren();
+  if (!records.length) {
+    body.innerHTML = '<tr><td class="empty" colspan="3">No records yet</td></tr>';
+  }
+  for (const r of records) {
+    const tr = body.insertRow();
+    for (const v of [r.seq, r.trays, r.weight.toFixed(3)]) tr.insertCell().textContent = v;
+  }
+  $("totalTrays").textContent = records.reduce((s, r) => s + (r.trays || 0), 0);
+  $("totalWeight").textContent = records.reduce((s, r) => s + (r.weight || 0), 0).toFixed(3);
+  const wrap = document.querySelector(".table-wrap");
+  wrap.scrollTop = wrap.scrollHeight;
+  current = records;
+  renderTotals();
+}
+
+// ---------- Totals ----------
+function renderTotals() {
+  const totalWeight = current.reduce((s, r) => s + r.weight, 0);
+  const trayCount = current.reduce((s, r) => s + r.trays, 0);
+  const perTray = Number($("trayWeight").value) || 0;
+  const trayTotal = trayCount * perTray;
+  $("sumWeight").textContent = totalWeight.toFixed(3) + " KG";
+  $("trayCalc").textContent = `${trayCount} trays × ${perTray} KG`;
+  $("sumTray").textContent = trayTotal.toFixed(3) + " KG";
+  $("sumFinal").textContent = (totalWeight - trayTotal).toFixed(3) + " KG";
+}
+
+$("trayWeight").addEventListener("input", e => {
+  e.target.value = maskWeight(e.target.value);
+  try { localStorage.setItem("trayWeight", e.target.value); } catch {}
+  renderTotals();
+});
+
+// ---------- Tabs ----------
+function showTab(name) {
+  for (const t of ["log", "total"]) {
+    $(t + "Panel").hidden = t !== name;
+    $(t + "Tab").setAttribute("aria-selected", t === name);
+  }
+  if (name === "total") load();   // pick up edits made in Excel
+}
+$("logTab").addEventListener("click", () => showTab("log"));
+$("totalTab").addEventListener("click", () => showTab("total"));
+
+// ---------- Load ----------
+async function load() {
+  if (busy) return;
+  setBusy(true);
+  loaded = false;
+  try {
+    const { records } = parseSheet(await readWorkbook());
+    render(records);
+    loaded = true;
+    setStatus(`${records.length} record(s) loaded`, "ok");
+  } catch (err) {
+    render([]);
+    setStatus(err.message, "error");
+  } finally {
+    setBusy(false);
+  }
+}
+
+// ---------- Select the file (once) ----------
+async function pickFile() {
+  const [handle] = await window.showOpenFilePicker({
+    mode: "readwrite",
+    types: [{ description: "Excel workbook", accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] } }]
+  });
+  if (handle.name !== fileName && !confirm(`You chose "${handle.name}", not "${fileName}". Use it anyway?`)) {
+    throw new DOMException("Cancelled", "AbortError");
+  }
+  fileHandle = handle;
+  try { await idb("readwrite", s => s.put(handle, HANDLE_KEY)); } catch {}
+}
+
+async function allowWrite() {
+  if (!fileHandle) await pickFile();
+  if (!await hasAccess() && await fileHandle.requestPermission({ mode: "readwrite" }) !== "granted") {
+    throw new Error("Write permission was not granted.");
+  }
+}
+
+$("connectBtn").addEventListener("click", async () => {
+  if (!canWriteBack) { $("fileInput").click(); return; }
+  try {
+    // Reuse the remembered file if it only needs permission again
+    const reuse = fileHandle && !await hasAccess()
+      && await fileHandle.requestPermission({ mode: "readwrite" }) === "granted";
+    if (!reuse) await pickFile();
+    await load();
+  } catch (err) {
+    if (err.name !== "AbortError") setStatus(err.message, "error");
+  }
+});
+
+$("fileInput").addEventListener("change", async e => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  if (unsaved && !confirm("Changes not downloaded will be lost. Continue?")) return;
+  fileData = await file.arrayBuffer();
+  unsaved = false;
+  $("downloadBtn").hidden = true;
+  await load();
+});
+
+// ---------- Save ----------
+$("form").addEventListener("submit", async e => {
+  e.preventDefault();
+  if (busy || !loaded) return;
+
+  const trays = Number($("trays").value);
+  const weight = Number(Number($("weight").value).toFixed(3));
+  if (!(weight > 0)) {
+    setStatus("Enter a weight greater than 0.", "error");
+    $("weight").focus();
+    return;
+  }
+
+  setBusy(true);
+  setStatus("Saving…");
+  try {
+    // First save asks you to select the file; do it while the click is still fresh
+    if (canWriteBack) await allowWrite();
+
+    // Re-read so edits made directly in Excel are kept
+    const wb = await readWorkbook();
+    const { ws, isNew, headerRow, cols, records, lastRow } = parseSheet(wb);
+
+    if (isNew) {
+      ["#", "Trays", "Weight"].forEach((h, i) => {
+        const cell = ws.getRow(1).getCell(i + 1);
+        cell.value = h;
+        cell.font = { bold: true };
+      });
+    }
+
+    const seq = records.reduce((max, r) => Math.max(max, r.seq), 0) + 1;
+    const row = ws.getRow(lastRow + 1);
+    if (lastRow > headerRow) {   // copy formatting from the row above
+      for (const c of Object.values(cols)) {
+        row.getCell(c).style = { ...ws.getRow(lastRow).getCell(c).style };
+      }
+    }
+    row.getCell(cols.seq).value = seq;
+    row.getCell(cols.trays).value = trays;
+    row.getCell(cols.weight).value = weight;
+    row.getCell(cols.weight).numFmt = "0.000";
+    row.commit();
+
+    const output = await wb.xlsx.writeBuffer();
+    if (canWriteBack) {
+      const writable = await fileHandle.createWritable();
+      await writable.write(output);
+      await writable.close();
+    } else {
+      fileData = output;
+      unsaved = true;
+      $("downloadBtn").hidden = false;
+    }
+
+    render([...records, { seq, trays, weight }]);
+    setStatus(canWriteBack
+      ? `Record #${seq} saved to ${fileName}`
+      : `Record #${seq} added. Click "Download updated Excel" to keep it.`, "ok");
+    $("trays").value = DEFAULT_TRAYS;
+    $("weight").value = "";
+    $("weight").focus();
+  } catch (err) {
+    if (err.name === "AbortError") { setStatus("Not saved: no file was selected."); return; }
+    setStatus(`Not saved: ${err.message} (If the file is open in Excel, close it and try again.)`, "error");
+  } finally {
+    setBusy(false);
+  }
+});
+
+// ---------- Download (browsers that can't write to the file directly) ----------
+$("downloadBtn").addEventListener("click", () => {
+  const blob = new Blob([fileData], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = fileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  unsaved = false;
+});
+
+window.addEventListener("beforeunload", e => { if (unsaved) e.preventDefault(); });
+
+// ---------- Start ----------
+(async () => {
+  let savedTrayWeight = null;
+  try { savedTrayWeight = localStorage.getItem("trayWeight"); } catch {}
+  $("trayWeight").value = savedTrayWeight || DEFAULT_TRAY_WEIGHT;
+  if (!window.ExcelJS) {
+    setStatus("Could not load the Excel library. Check your internet connection and refresh.", "error");
+    return;
+  }
+  if (canWriteBack) {
+    try { fileHandle = await idb("readonly", s => s.get(HANDLE_KEY)) || null; } catch {}
+  }
+  await load();
+})();
+</script>
+</body>
+</html>

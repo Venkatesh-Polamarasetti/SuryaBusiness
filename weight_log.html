@@ -138,9 +138,14 @@
   <a class="home-link" href="index.html">← Back to Home</a>
 </header>
 <main>
-
+  <section>
+    <div class="sheet-head">
+      <select id="sheetList" disabled></select>
+      <button id="newTabBtn" type="button" disabled>New</button>
+    </div>
+  </section>
   <nav role="tablist">
-    <button type="button" role="tab" id="logTab" aria-selected="true">LOG</button>
+    <button type="button" role="tab" id="logTab" aria-selected="true">WEIGHTS</button>
     <button type="button" role="tab" id="totalTab" aria-selected="false">TOTAL</button>
   </nav>
 
@@ -157,13 +162,6 @@
   </div>
 
   <div id="logPanel" class="panel" role="tabpanel">
-  <section>
-    <div class="sheet-head">
-      <select id="sheetList" disabled></select>
-      <button id="newTabBtn" type="button" disabled>New</button>
-    </div>
-  </section>
-
   <section>
     <div class="table-wrap">
       <table>
@@ -407,7 +405,7 @@ $("newTabBtn").addEventListener("click", async () => {
     setStatus("Use 1 to 40 characters, without \\ / ? * : [ ]", "error");
     return;
   }
-  const name = base + suffix;
+  const name = base.replace(" ","_") + suffix;
   resetForm();
   if (await run("Creating log…", () => call({ action: "newLog", name }))) {
     setActiveSheet(name);

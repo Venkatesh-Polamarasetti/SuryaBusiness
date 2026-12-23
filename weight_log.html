@@ -26,8 +26,8 @@
     backdrop-filter:blur(12px); position:sticky; top:0; z-index:100;
   }
   .logo-icon-img {
-    width:35px; height:35px; border-radius:8%; background:url('logo.jpg') center/cover no-repeat;
-    filter:drop-shadow(0 0 8px rgba(0,212,170,0.6)); animation:float 3s ease-in-out infinite;
+    width:35px; height:35px; border-radius:8%; background:url('logo.png') center/cover no-repeat;
+    filter:drop-shadow(0 0 8px rgba(0,212,170,0.6));
   }
   @keyframes float { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-4px)} }
   h1 {
@@ -99,7 +99,7 @@
     background:var(--card);
   }
   .home-link:hover, .home-link:focus-visible { border-color:var(--accent); }
-  .sheet-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; }
+  .sheet-head { display:flex; justify-content:space-between; align-items:center; gap:15px; }
   .sheet-head .stat-label { margin:0; }
   .sheet-head label.stat-label { flex:0 0 auto; }
   #sheetList { width:100%; }
@@ -167,7 +167,7 @@
       <table>
         <thead><tr><th>#</th><th>Trays</th><th>Weight (KG)</th><th aria-label="Actions"></th></tr></thead>
         <tbody id="rows"><tr><td class="empty" colspan="4">No records yet</td></tr></tbody>
-        <tfoot><tr><td>Total</td><td id="totalTrays">0</td><td id="totalWeight">0.000</td><td></td></tr></tfoot>
+        <tfoot><tr><td>Total:</td><td id="totalTrays">0</td><td id="totalWeight">0.000</td><td style="text-align: left;">KG</td></tr></tfoot>
       </table>
     </div>
   </section>
@@ -194,7 +194,7 @@
     <section>
       <div class="fields">
         <label>Weight per tray (KG)
-          <input id="trayWeight" type="text" inputmode="decimal" value="2.8">
+          <input id="trayWeight" type="text" inputmode="decimal" value="1.8">
         </label>
       </div>
     </section>
@@ -210,7 +210,7 @@
 // ===== Settings =====
 const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzT5tOnAm2NXKvs4zQbdcB6Mb-zf-cYELkDKOT9nSQZq2KgEeFFeEF7ZF6Odd6XxfXs/exec";   // ends with /exec
 const SHEET_URL = "https://docs.google.com/spreadsheets/d/1QSVawoJ1pTkVtSv8q6KV9CBSl-snX41TpVedA78N7RU/edit?gid=381285691#gid=381285691";                  // optional: your Google Sheet link, for the "Open" button
-const DEFAULT_TRAY_WEIGHT = 2.8;       // KG per tray
+const DEFAULT_TRAY_WEIGHT = 1.8;       // KG per tray
 const DEFAULT_TRAYS = "2";
 
 const $ = id => document.getElementById(id);

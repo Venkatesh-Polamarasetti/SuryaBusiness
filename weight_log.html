@@ -4,7 +4,6 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Surya Aqua - Tray Weight Log</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;600;700;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -104,6 +103,8 @@
   .sheet-head .stat-label { margin:0; }
   .sheet-head label.stat-label { flex:0 0 auto; }
   #sheetList { width:100%; }
+  .note { font-size:0.8rem; color:var(--gold); }
+  .fields .home-link { margin:0; min-height:44px; display:flex; align-items:center; justify-content:center; }
   [hidden] { display:none !important; }
   @media (max-width:480px) {
     header { padding:12px; }
@@ -127,20 +128,26 @@
     <button type="button" role="tab" id="logTab" aria-selected="true">LOG</button>
     <button type="button" role="tab" id="totalTab" aria-selected="false">TOTAL</button>
   </nav>
-  <div class="fields" style="">
-    <p id="status" role="status" aria-live="polite">Loading…</p>
-    <button id="connectBtn" type="button" class="secondary">Select Excel file</button>
-    <button id="downloadBtn" type="button" class="secondary" hidden>Download updated Excel</button>
+
+  <p id="status" role="status" aria-live="polite">Loading…</p>
+  <form id="pinForm" class="fields" autocomplete="off" hidden>
+    <label>PIN (one time on this device)
+      <input id="pin" type="password" inputmode="numeric" autocomplete="off">
+    </label>
+    <button type="submit">Use PIN</button>
+  </form>
+  <div class="fields">
+    <button id="reloadBtn" type="button" class="secondary">Reload</button>
+    <a id="sheetLink" class="home-link" target="_blank" rel="noopener" hidden>Open Google Sheet ↗</a>
   </div>
-  <input id="fileInput" type="file" accept=".xlsx" hidden>
 
   <div id="logPanel" class="panel" role="tabpanel">
   <section>
     <div class="sheet-head">
-	  <select id="sheetList" disabled></select>
-      <button id="newTabBtn" type="button" disabled>New</button>
+      <label class="stat-label" for="sheetList">Log</label>
+      <button id="newTabBtn" type="button" disabled>+ New Log</button>
     </div>
-    
+    <select id="sheetList" disabled></select>
   </section>
 
   <section>
@@ -189,25 +196,23 @@
 
 <script>
 // ===== Settings =====
-const EXCEL_FILE_PATH = "weight_log.xlsx";   // path relative to this HTML file
+const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzT5tOnAm2NXKvs4zQbdcB6Mb-zf-cYELkDKOT9nSQZq2KgEeFFeEF7ZF6Odd6XxfXs/exec";   // ends with /exec
+const SHEET_URL = "https://docs.google.com/spreadsheets/d/1QSVawoJ1pTkVtSv8q6KV9CBSl-snX41TpVedA78N7RU/edit?gid=381285691#gid=381285691";                  // optional: your Google Sheet link, for the "Open" button
 const DEFAULT_TRAY_WEIGHT = 2.8;       // KG per tray
 const DEFAULT_TRAYS = "2";
 
 const $ = id => document.getElementById(id);
-const canWriteBack = "showOpenFilePicker" in window;   // Chrome / Edge on desktop
-const fileName = EXCEL_FILE_PATH.split("/").pop();
-const HANDLE_KEY = "excel:" + location.pathname;
+const PIN_KEY = "weightLogPin";
 
-let fileHandle = null;   // write access to the real file
-let fileData = null;     // workbook bytes (manual pick / browsers without write access)
 let current = [];
 let busy = false;
 let loaded = false;
-let unsaved = false;
-let activeSheet = "";     // tab currently shown in the grid
-let chosenSheet = "";     // tab you picked; kept if the page reloads in this browser tab
+let editingSeq = null;   // # of the record being edited
+let activeSheet = "";    // log currently shown
+let chosenSheet = "";
 try { chosenSheet = sessionStorage.getItem("chosenSheet") || ""; } catch {}
-let editingSeq = null;   // # of the record being edited, or null when adding
+let pin = "";
+try { pin = localStorage.getItem(PIN_KEY) || ""; } catch {}
 
 function setStatus(msg, type = "") {
   $("status").textContent = msg;
@@ -216,41 +221,10 @@ function setStatus(msg, type = "") {
 
 function setBusy(value) {
   busy = value;
-  $("connectBtn").disabled = value;
   $("sheetList").disabled = value || !$("sheetList").options.length;
-  $("saveBtn").disabled = value || !loaded || (canWriteBack && !fileHandle);
-  $("newTabBtn").disabled = value || !$("sheetList").options.length || (canWriteBack && !fileHandle);
-  $("connectBtn").textContent = !canWriteBack ? "Select Excel file"
-    : fileHandle ? "Change Excel file" : `Connect ${fileName}`;
-}
-
-// ---------- Remember the selected file between visits ----------
-function idb(mode, action) {
-  return new Promise((resolve, reject) => {
-    const open = indexedDB.open("trayLog", 1);
-    open.onupgradeneeded = () => open.result.createObjectStore("handles");
-    open.onerror = () => reject(open.error);
-    open.onsuccess = () => {
-      try {
-        const tx = open.result.transaction("handles", mode);
-        const req = action(tx.objectStore("handles"));
-        tx.oncomplete = () => { open.result.close(); resolve(req.result); };
-        tx.onerror = () => reject(tx.error);
-      } catch (err) {
-        reject(err);
-      }
-    };
-  });
-}
-
-// Plain value of a cell (handles formulas and rich text)
-function cellValue(cell) {
-  const v = cell.value;
-  if (v && typeof v === "object") {
-    if ("result" in v) return v.result;
-    if (v.richText) return v.richText.map(t => t.text).join("");
-  }
-  return v;
+  $("saveBtn").disabled = value || !loaded;
+  $("newTabBtn").disabled = value || !$("sheetList").options.length;
+  $("reloadBtn").disabled = value;
 }
 
 // ---------- Weight mask: digits, one dot, max 3 decimals ----------
@@ -265,77 +239,6 @@ $("weight").addEventListener("input", e => { e.target.value = maskWeight(e.targe
 $("weight").addEventListener("blur", e => {
   if (e.target.value) e.target.value = Number(e.target.value).toFixed(3);
 });
-
-// ---------- Workbook ----------
-const hasAccess = async () =>
-  !!fileHandle && await fileHandle.queryPermission({ mode: "readwrite" }) === "granted";
-
-async function readBytes() {
-  if (await hasAccess()) return (await fileHandle.getFile()).arrayBuffer();
-  if (fileData) return fileData;
-  if (location.protocol === "file:") {
-    throw new Error(fileHandle
-      ? `Click "Change Excel file" to allow access to ${fileHandle.name} again.`
-      : `Click "Connect ${fileName}" and choose the file.`);
-  }
-  let res;
-  try {
-    res = await fetch(EXCEL_FILE_PATH, { cache: "no-store" });
-  } catch {
-    throw new Error(`Cannot read ${EXCEL_FILE_PATH} automatically. Click "Select Excel file".`);
-  }
-  if (!res.ok) throw new Error(`Cannot read ${EXCEL_FILE_PATH} (HTTP ${res.status}).`);
-  return res.arrayBuffer();
-}
-
-async function readWorkbook() {
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(await readBytes());
-  return wb;
-}
-
-// Finds the tab, the header row and the three columns, then reads the records
-function parseSheet(wb) {
-  const tab = activeSheet;
-  const ws = wb.getWorksheet(tab);
-  if (!ws) {
-    throw new Error(`Tab "${tab}" not found. Tabs in this file: ${wb.worksheets.map(s => s.name).join(", ")}`);
-  }
-
-  let headerRow = 0, cols = null, hasContent = false;
-  ws.eachRow((row, n) => {
-    row.eachCell(() => { hasContent = true; });
-    if (headerRow || n > 20) return;
-    const found = {};
-    row.eachCell((cell, c) => {
-      const h = String(cellValue(cell) ?? "").trim().toLowerCase();
-      if (/^(#|s\.?\s?no\.?|seq(uence)?( ?(no\.?|number|#))?)$/.test(h)) found.seq = c;
-      else if (/^(no\.? of )?trays?$/.test(h)) found.trays = c;
-      else if (/^weight\b/.test(h)) found.weight = c;
-    });
-    if (found.seq && found.trays && found.weight) { headerRow = n; cols = found; }
-  });
-
-  if (!headerRow) {
-    if (hasContent) {
-      throw new Error(`Tab "${tab}" needs a header row with the columns: #, Trays, Weight`);
-    }
-    return { ws, isNew: true, headerRow: 1, cols: { seq: 1, trays: 2, weight: 3 }, records: [], lastRow: 1 };
-  }
-
-  const records = [];
-  let lastRow = headerRow;
-  ws.eachRow((row, n) => {
-    if (n <= headerRow) return;
-    const [seq, trays, weight] = [cols.seq, cols.trays, cols.weight].map(c => cellValue(row.getCell(c)));
-    if ([seq, trays, weight].every(v => v === null || v === undefined || v === "")) return;
-    lastRow = n;   // never overwrite anything, including a totals row
-    if (Number.isFinite(Number(seq)) && Number(seq) > 0 && weight !== null && weight !== "") {
-      records.push({ row: n, seq: Number(seq), trays: Number(trays), weight: Number(weight) });
-    }
-  });
-  return { ws, isNew: false, headerRow, cols, records, lastRow };
-}
 
 // ---------- Grid ----------
 function render(records) {
@@ -393,20 +296,6 @@ function showTab(name) {
 $("logTab").addEventListener("click", () => showTab("log"));
 $("totalTab").addEventListener("click", () => showTab("total"));
 
-async function writeWorkbook(wb) {
-  const output = await wb.xlsx.writeBuffer();
-  if (canWriteBack) {
-    const writable = await fileHandle.createWritable();
-    await writable.write(output);
-    await writable.close();
-  } else {
-    fileData = output;
-    unsaved = true;
-    $("downloadBtn").hidden = false;
-  }
-}
-
-// ---------- Excel tabs ----------
 function setActiveSheet(name) {
   activeSheet = chosenSheet = name;
   try { sessionStorage.setItem("chosenSheet", name); } catch {}
@@ -426,131 +315,98 @@ function renderSheets(names) {
   $("sheetList").value = activeSheet;
 }
 
-$("sheetList").addEventListener("change", async e => {
-  if (busy) return;
-  resetForm();
-  setActiveSheet(e.target.value);
-  await load();
-});
-
 function dateSuffix(date = new Date()) {
   const two = n => String(n).padStart(2, "0");
   return "_" + two(date.getDate()) + two(date.getMonth() + 1) + date.getFullYear();
 }
 
+// ---------- Google Sheet ----------
+async function call(body, query = "") {
+  if (!WEB_APP_URL.startsWith("https://")) throw new Error("Set WEB_APP_URL at the top of the script.");
+  let data;
+  try {
+    // text/plain keeps the browser from sending a preflight, which Apps Script cannot answer
+    const res = await fetch(WEB_APP_URL + query, body
+      ? { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ ...body, pin }) }
+      : { cache: "no-store" });
+    data = await res.json();
+  } catch {
+    throw new Error(body
+      ? "No reply from Google. Click Reload and check the grid before saving again."
+      : 'Cannot reach the Google Sheet. Check the web app URL and that access is set to "Anyone".');
+  }
+  if (data.needPin) {
+    pin = "";
+    try { localStorage.removeItem(PIN_KEY); } catch {}
+    $("pinForm").hidden = false;
+  }
+  if (!data.ok && !data.sheets) throw new Error(data.error);
+  return data;
+}
+
+function show(data) {
+  activeSheet = data.sheet;
+  renderSheets(data.sheets);
+  loaded = data.ok;
+  render(data.ok ? data.records : []);
+  setStatus(data.ok ? `${activeSheet}: ${data.records.length} record(s) loaded` : data.error, data.ok ? "ok" : "error");
+}
+
+// Runs one request with the buttons locked; returns the reply, or null if it failed
+async function run(message, request) {
+  if (busy) return null;
+  setBusy(true);
+  setStatus(message);
+  try {
+    const data = await request();
+    show(data);
+    return data.ok ? data : null;
+  } catch (err) {
+    setStatus(err.message, "error");
+    return null;
+  } finally {
+    setBusy(false);
+  }
+}
+
+const load = () => run("Loading…", () => call(null, "?sheet=" + encodeURIComponent(chosenSheet)));
+
+$("reloadBtn").addEventListener("click", () => { resetForm(); load(); });
+
+$("sheetList").addEventListener("change", e => {
+  if (busy) return;
+  resetForm();
+  loaded = false;
+  setActiveSheet(e.target.value);
+  load();
+});
+
 $("newTabBtn").addEventListener("click", async () => {
   if (busy) return;
-  setBusy(true);
-  let created = false;
-  try {
-    if (canWriteBack) await allowWrite();   // before the prompt, while the click is fresh
-    const suffix = dateSuffix();
-    const input = prompt(`Name for the new tab (${suffix} is added automatically):`);
-    if (input === null) return;
-    const base = input.trim();
-    const maxLength = 31 - suffix.length;   // Excel allows 31 characters
-    if (!base || base.length > maxLength || /[\\/?*:\[\]]/.test(base) || base.startsWith("'")) {
-      throw new Error(`Use 1 to ${maxLength} characters, without \\ / ? * : [ ] and not starting with an apostrophe.`);
-    }
-    const name = base + suffix;
-
-    const wb = await readWorkbook();
-    if (wb.worksheets.some(ws => ws.name.toLowerCase() === name.toLowerCase())) {
-      throw new Error(`Tab "${name}" already exists.`);
-    }
-    const ws = wb.addWorksheet(name);
-    ws.addRow(["#", "Trays", "Weight"]).font = { bold: true };
-    [8, 10, 14].forEach((width, i) => { ws.getColumn(i + 1).width = width; });
-    await writeWorkbook(wb);
-
-    resetForm();
+  const suffix = dateSuffix();
+  const input = prompt(`Name for the new log (${suffix} is added automatically):`);
+  if (input === null) return;
+  const base = input.trim();
+  if (!base || base.length > 40 || /[\\/?*:\[\]]/.test(base) || base.startsWith("'")) {
+    setStatus("Use 1 to 40 characters, without \\ / ? * : [ ]", "error");
+    return;
+  }
+  const name = base + suffix;
+  resetForm();
+  if (await run("Creating log…", () => call({ action: "newLog", name }))) {
     setActiveSheet(name);
-    created = true;
-  } catch (err) {
-    if (err.name !== "AbortError") setStatus(`Tab not created: ${err.message}`, "error");
-  } finally {
-    setBusy(false);
-  }
-  if (created) {
-    await load();
-    setStatus(canWriteBack
-      ? `Tab "${activeSheet}" created`
-      : `Tab "${activeSheet}" created. Click "Download updated Excel" to keep it.`, "ok");
+    setStatus(`"${name}" created`, "ok");
   }
 });
 
-// ---------- Load ----------
-async function load() {
-  if (busy) return;
-  setBusy(true);
-  loaded = false;
-  try {
-    const wb = await readWorkbook();
-    const names = wb.worksheets.map(ws => ws.name);
-    const sorted = newestFirst(names);
-    // Default: the newest tab that can hold records
-    const isLogTab = name => {
-      activeSheet = name;
-      try { parseSheet(wb); return true; } catch { return false; }
-    };
-    activeSheet = names.includes(chosenSheet) ? chosenSheet : sorted.find(isLogTab) || sorted[0];
-    renderSheets(sorted);
-    const { records } = parseSheet(wb);
-    render(records);
-    loaded = true;
-    setStatus(canWriteBack && !fileHandle
-      ? `${activeSheet}: ${records.length} record(s) loaded. Click "Connect ${fileName}" once to enable Save and Update.`
-      : `${activeSheet}: ${records.length} record(s) loaded`, "ok");
-  } catch (err) {
-    render([]);
-    setStatus(err.message, "error");
-  } finally {
-    setBusy(false);
-  }
-}
-
-// ---------- Select the file (once) ----------
-async function pickFile() {
-  const [handle] = await window.showOpenFilePicker({
-    mode: "readwrite",
-    types: [{ description: "Excel workbook", accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] } }]
-  });
-  if (handle.name !== fileName && !confirm(`You chose "${handle.name}", not "${fileName}". Use it anyway?`)) {
-    throw new DOMException("Cancelled", "AbortError");
-  }
-  fileHandle = handle;
-  try { await idb("readwrite", s => s.put(handle, HANDLE_KEY)); } catch {}
-}
-
-async function allowWrite() {
-  if (!fileHandle) throw new Error(`Connect ${fileName} first.`);
-  if (!await hasAccess() && await fileHandle.requestPermission({ mode: "readwrite" }) !== "granted") {
-    throw new Error("Write permission was not granted.");
-  }
-}
-
-$("connectBtn").addEventListener("click", async () => {
-  if (!canWriteBack) { $("fileInput").click(); return; }
-  try {
-    // Reuse the remembered file if it only needs permission again
-    const reuse = fileHandle && !await hasAccess()
-      && await fileHandle.requestPermission({ mode: "readwrite" }) === "granted";
-    if (!reuse) await pickFile();
-    await load();
-  } catch (err) {
-    if (err.name !== "AbortError") setStatus(err.message, "error");
-  }
-});
-
-$("fileInput").addEventListener("change", async e => {
-  const file = e.target.files[0];
-  e.target.value = "";
-  if (!file) return;
-  if (unsaved && !confirm("Changes not downloaded will be lost. Continue?")) return;
-  fileData = await file.arrayBuffer();
-  unsaved = false;
-  $("downloadBtn").hidden = true;
-  await load();
+$("pinForm").addEventListener("submit", e => {
+  e.preventDefault();
+  pin = $("pin").value.trim();
+  if (!pin) return;
+  try { localStorage.setItem(PIN_KEY, pin); } catch {}
+  $("pin").value = "";
+  $("pinForm").hidden = true;
+  setStatus("PIN set. Click Save again.");
 });
 
 // ---------- Edit ----------
@@ -583,106 +439,29 @@ $("cancelBtn").addEventListener("click", () => { if (!busy) resetForm(); });
 $("form").addEventListener("submit", async e => {
   e.preventDefault();
   if (busy || !loaded) return;
-
   const trays = Number($("trays").value);
   const weight = Number(Number($("weight").value).toFixed(3));
-  if (trays !== 1 && trays !== 2) {
-    setStatus("Select 1 or 2 trays.", "error");
-    return;
-  }
+  if (trays !== 1 && trays !== 2) { setStatus("Select 1 or 2 trays.", "error"); return; }
   if (!(weight > 0)) {
     setStatus("Enter a weight greater than 0.", "error");
     $("weight").focus();
     return;
   }
-
-  setBusy(true);
-  setStatus("Saving…");
-  try {
-    // Confirm write access while the click is still fresh (never opens a file picker)
-    if (canWriteBack) await allowWrite();
-
-    // Re-read so edits made directly in Excel are kept
-    const wb = await readWorkbook();
-    const { ws, isNew, headerRow, cols, records, lastRow } = parseSheet(wb);
-
-    if (isNew) {
-      ["#", "Trays", "Weight"].forEach((h, i) => {
-        const cell = ws.getRow(1).getCell(i + 1);
-        cell.value = h;
-        cell.font = { bold: true };
-      });
-    }
-
-    let seq = editingSeq;
-    if (seq === null) {   // new record
-      seq = records.reduce((max, r) => Math.max(max, r.seq), 0) + 1;
-      const row = ws.getRow(lastRow + 1);
-      if (lastRow > headerRow) {   // copy formatting from the row above
-        for (const c of Object.values(cols)) {
-          row.getCell(c).style = { ...ws.getRow(lastRow).getCell(c).style };
-        }
-      }
-      row.getCell(cols.seq).value = seq;
-      row.getCell(cols.trays).value = trays;
-      row.getCell(cols.weight).value = weight;
-      row.getCell(cols.weight).numFmt = "0.000";
-      records.push({ seq, trays, weight });
-    } else {              // update the existing row
-      const matches = records.filter(r => r.seq === seq);
-      if (matches.length !== 1) {
-        throw new Error(matches.length
-          ? `More than one row has # ${seq}. Fix the numbering in Excel.`
-          : `Record #${seq} is no longer in the sheet. Click Cancel.`);
-      }
-      const row = ws.getRow(matches[0].row);
-      row.getCell(cols.trays).value = trays;
-      row.getCell(cols.weight).value = weight;
-      Object.assign(matches[0], { trays, weight });
-    }
-
-    await writeWorkbook(wb);
-
-    const verb = editingSeq === null ? "added" : "updated";
-    resetForm();
-    render(records);
-    setStatus(canWriteBack
-      ? `Record #${seq} ${verb} and saved to ${activeSheet}`
-      : `Record #${seq} ${verb}. Click "Download updated Excel" to keep it.`, "ok");
-    if (verb === "added") $("weight").focus();
-  } catch (err) {
-    if (err.name === "AbortError") { setStatus("Not saved: no file was selected."); return; }
-    setStatus(`Not saved: ${err.message} (If the file is open in Excel, close it and try again.)`, "error");
-  } finally {
-    setBusy(false);
-  }
+  const action = editingSeq === null ? "add" : "update";
+  const data = await run("Saving…", () => call({ action, sheet: activeSheet, seq: editingSeq, trays, weight }));
+  if (!data) return;   // keep what was typed
+  resetForm();
+  render(data.records);
+  setStatus(`Record #${data.seq} ${action === "add" ? "added" : "updated"} in the Google Sheet`, "ok");
+  if (action === "add") $("weight").focus();
 });
-
-// ---------- Download (browsers that can't write to the file directly) ----------
-$("downloadBtn").addEventListener("click", () => {
-  const blob = new Blob([fileData], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = fileName;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  unsaved = false;
-});
-
-window.addEventListener("beforeunload", e => { if (unsaved) e.preventDefault(); });
 
 // ---------- Start ----------
 (async () => {
   let savedTrayWeight = null;
   try { savedTrayWeight = localStorage.getItem("trayWeight"); } catch {}
   $("trayWeight").value = savedTrayWeight || DEFAULT_TRAY_WEIGHT;
-  if (!window.ExcelJS) {
-    setStatus("Could not load the Excel library. Check your internet connection and refresh.", "error");
-    return;
-  }
-  if (canWriteBack) {
-    try { fileHandle = await idb("readonly", s => s.get(HANDLE_KEY)) || null; } catch {}
-  }
+  if (SHEET_URL) { $("sheetLink").href = SHEET_URL; $("sheetLink").hidden = false; }
   await load();
 })();
 </script>

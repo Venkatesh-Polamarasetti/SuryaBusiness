@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Surya Aqua Shrimp Farm</title>
+<title>Surya Aqua Farm</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;600;700;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
@@ -76,16 +76,12 @@
     animation: float 3s ease-in-out infinite;
   }
   .logo-icon-img {
-    font-size:28px !important;
-    filter: drop-shadow(0 0 8px rgba(0,212,170,0.6));
-    background-image: url('logo.png');
-    /* Optional: Add other background properties for better control */
-    background-repeat: no-repeat; /* Prevents the image from repeating */
-    background-size: cover;      /* Scales the image to cover the entire element */
-    background-position: center; /* Centers the image */
-	width: 35px;
+    width: 35px;
     height: 35px;
-	border-radius: 8%;
+    border-radius: 8%;
+    background: url(logo.png) center / cover no-repeat;
+    filter: drop-shadow(0 0 8px rgba(0, 212, 170, 0.6));
+	min-width: 35px;
   }
   .logo-icon-shrimp {
     font-size:28px !important;
@@ -99,7 +95,7 @@
     height: 35px;
 	border-radius: 8%;
 	float: right;
-	display: none;
+	display: none !important;
   }
   @keyframes float {
     0%,100%{transform:translateY(0)} 50%{transform:translateY(-4px)}
@@ -414,7 +410,7 @@
     <span class="logo-icon-img"></span>
     <div style="width: 95%">
       <h1>SuryaAqua</h1>
-      <span>Shrimp Farm Analytics</span>
+      <span>Analytics</span>
     </div>
 	<a class="home-link" href="weight_log.html">Weight Log</a>
 	<span class="logo-icon-shrimp"></span>
